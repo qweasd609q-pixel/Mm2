@@ -1,0 +1,944 @@
+-- [[ HAS HUB - Ultimate MM2 Role ESP & Killer-Target Aimbot Edition ]] --
+
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local SoundService = game:GetService("SoundService")
+local HttpService = game:GetService("HttpService")
+local ContentProvider = game:GetService("ContentProvider")
+local Camera = workspace.CurrentCamera
+
+local LocalPlayer = Players.LocalPlayer
+local Connections = {}
+
+-- Файловая система
+local ConfigFile = "HasHub_Playlist.json"
+
+local MusicData = {
+    CurrentIndex = 1,
+    Volume = 5,
+    Enabled = false,
+    Playlist = {
+        { Name = "Raining Tacos", ID = "142376088" },
+        { Name = "Yara Yara Phonk", ID = "1843405330" },
+        { Name = "MrBeast Eating Rice", ID = "6913702083" },
+        { Name = "Phonk Base", ID = "1839882230" },
+        { Name = "Chill Vibe", ID = "1837871234" }
+    }
+}
+
+local function LoadConfig()
+    if readfile and isfile and isfile(ConfigFile) then
+        local success, result = pcall(function()
+            return HttpService:JSONDecode(readfile(ConfigFile))
+        end)
+        if success and type(result) == "table" then
+            if result.Playlist and #result.Playlist > 0 then MusicData.Playlist = result.Playlist end
+            if result.Volume then MusicData.Volume = result.Volume end
+            if result.CurrentIndex then MusicData.CurrentIndex = math.clamp(result.CurrentIndex, 1, #MusicData.Playlist) end
+        end
+    end
+end
+
+local function SaveConfig()
+    if writefile then
+        pcall(function()
+            writefile(ConfigFile, HttpService:JSONEncode(MusicData))
+        end)
+    end
+end
+
+LoadConfig()
+
+-- Глобальные переменные
+_G.WalkSpeedValue = 16
+_G.SpeedEnabled = false
+_G.JumpPowerValue = 50
+_G.JumpEnabled = false
+_G.NoclipEnabled = false
+_G.SpinBotEnabled = false
+_G.SpinSpeed = 10
+
+-- Aimbot & Killer KillAll
+_G.AimbotProEnabled = false
+_G.AimbotCheatEnabled = false
+_G.AimbotSmooth = 5
+_G.KillAllEnabled = false
+_G.AutoTeleportGun = false -- Авто телепорт к упавшему пистолету шерифа
+
+-- Combat & Visuals
+_G.ESPEnabled = false
+_G.GlitchSkyEnabled = false
+_G.PurpleSkyEnabled = false
+_G.BlackSkyEnabled = false
+_G.FullbrightEnabled = false
+
+-- Music
+_G.MusicEnabled = false
+_G.MusicVolume = MusicData.Volume / 10
+
+-- Аудио
+local BackgroundMusic = SoundService:FindFirstChild("HasHubMusic") or Instance.new("Sound")
+BackgroundMusic.Name = "HasHubMusic"
+BackgroundMusic.Looped = true
+BackgroundMusic.Volume = _G.MusicVolume
+BackgroundMusic.Parent = SoundService
+
+-- Исходные настройки освещения
+local originalOutdoor = Lighting.OutdoorAmbient
+local originalAmbient = Lighting.Ambient
+local originalTime = Lighting.ClockTime
+local originalBrightness = Lighting.Brightness
+
+-- Цвета UI
+local LibraryName = "HAS HUB"
+local MenuSize = UDim2.new(0, 500, 0, 380)
+local DarkMainColor = Color3.fromRGB(13, 15, 22)
+local DarkSidebarColor = Color3.fromRGB(9, 10, 15)
+
+local NeonCyan = Color3.fromRGB(0, 240, 255)
+local NeonBlue = Color3.fromRGB(0, 120, 255)
+local TextColor = Color3.fromRGB(240, 245, 255)
+local DarkText = Color3.fromRGB(100, 130, 160)
+
+-- UI Protection
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "HasHubNeon_" .. math.random(100000, 999999)
+ScreenGui.ResetOnSpawn = false
+
+if syn and syn.protect_gui then
+    syn.protect_gui(ScreenGui)
+    ScreenGui.Parent = CoreGui
+elseif gethui then
+    ScreenGui.Parent = gethui()
+else
+    ScreenGui.Parent = CoreGui
+end
+
+local function UICorner(parent, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius or 8)
+    c.Parent = parent
+    return c
+end
+
+local function CreateNeonStroke(parent, color, thickness, trans)
+    local s = Instance.new("UIStroke")
+    s.Color = color or NeonCyan
+    s.Thickness = thickness or 1.5
+    s.Transparency = trans or 0.2
+    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    s.Parent = parent
+    return s
+end
+
+-- Рамка
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = MenuSize
+MainFrame.Position = UDim2.new(0.5, -250, 0.5, -190)
+MainFrame.BackgroundColor3 = DarkMainColor
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Parent = ScreenGui
+UICorner(MainFrame, 10)
+CreateNeonStroke(MainFrame, NeonCyan, 2, 0.1)
+
+-- Кнопка открытия
+local OpenCircleBtn = Instance.new("TextButton")
+OpenCircleBtn.Size = UDim2.new(0, 52, 0, 52)
+OpenCircleBtn.Position = UDim2.new(0, 15, 0.3, 0)
+OpenCircleBtn.BackgroundColor3 = DarkMainColor
+OpenCircleBtn.Text = "HAS"
+OpenCircleBtn.TextColor3 = NeonCyan
+OpenCircleBtn.Font = Enum.Font.GothamBold
+OpenCircleBtn.TextSize = 14
+OpenCircleBtn.Visible = false
+OpenCircleBtn.Active = true
+OpenCircleBtn.Draggable = true
+OpenCircleBtn.Parent = ScreenGui
+UICorner(OpenCircleBtn, 26)
+CreateNeonStroke(OpenCircleBtn, NeonCyan, 2, 0)
+
+-- Драггинг
+local dragging, dragStart, startPos, dragInput
+table.insert(Connections, MainFrame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = MainFrame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end))
+
+table.insert(Connections, MainFrame.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end))
+
+table.insert(Connections, UserInputService.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        local delta = input.Position - dragStart
+        MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end))
+
+local function ToggleMenu(visible)
+    MainFrame.Visible = visible
+    OpenCircleBtn.Visible = not visible
+end
+
+table.insert(Connections, OpenCircleBtn.MouseButton1Click:Connect(function()
+    ToggleMenu(true)
+end))
+
+-- Sidebar
+local Sidebar = Instance.new("Frame")
+Sidebar.Size = UDim2.new(0, 140, 1, 0)
+Sidebar.BackgroundColor3 = DarkSidebarColor
+Sidebar.BorderSizePixel = 0
+Sidebar.Parent = MainFrame
+UICorner(Sidebar, 10)
+CreateNeonStroke(Sidebar, NeonBlue, 1, 0.5)
+
+local LogoTitle = Instance.new("TextLabel")
+LogoTitle.Size = UDim2.new(1, -15, 0, 45)
+LogoTitle.Position = UDim2.new(0, 15, 0, 0)
+LogoTitle.BackgroundTransparency = 1
+LogoTitle.Text = LibraryName
+LogoTitle.TextColor3 = NeonCyan
+LogoTitle.Font = Enum.Font.GothamBold
+LogoTitle.TextSize = 18
+LogoTitle.TextXAlignment = Enum.TextXAlignment.Left
+LogoTitle.Parent = Sidebar
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(1, -20, 0, 26)
+CloseBtn.Position = UDim2.new(0, 10, 1, -35)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(20, 22, 32)
+CloseBtn.Text = "Скрыть меню"
+CloseBtn.TextColor3 = TextColor
+CloseBtn.Font = Enum.Font.GothamMedium
+CloseBtn.TextSize = 11
+CloseBtn.Parent = Sidebar
+UICorner(CloseBtn, 6)
+CreateNeonStroke(CloseBtn, NeonBlue, 1, 0.4)
+
+table.insert(Connections, CloseBtn.MouseButton1Click:Connect(function()
+    ToggleMenu(false)
+end))
+
+local TabsHolder = Instance.new("Frame")
+TabsHolder.Size = UDim2.new(1, -10, 1, -90)
+TabsHolder.Position = UDim2.new(0, 5, 0, 45)
+TabsHolder.BackgroundTransparency = 1
+TabsHolder.Parent = Sidebar
+
+local TabsList = Instance.new("UIListLayout")
+TabsList.Padding = UDim.new(0, 4)
+TabsList.SortOrder = Enum.SortOrder.LayoutOrder
+TabsList.Parent = TabsHolder
+
+local PagesContainer = Instance.new("Frame")
+PagesContainer.Size = UDim2.new(1, -150, 1, -10)
+PagesContainer.Position = UDim2.new(0, 145, 0, 5)
+PagesContainer.BackgroundTransparency = 1
+PagesContainer.Parent = MainFrame
+
+local Pages = {}
+local TabButtons = {}
+
+local function SelectTab(tabName)
+    for name, page in pairs(Pages) do
+        page.Visible = (name == tabName)
+    end
+    for name, btn in pairs(TabButtons) do
+        local stroke = btn:FindFirstChildOfClass("UIStroke")
+        if name == tabName then
+            btn.BackgroundColor3 = Color3.fromRGB(15, 30, 45)
+            btn.TextColor3 = NeonCyan
+            if stroke then stroke.Color = NeonCyan stroke.Transparency = 0.2 end
+        else
+            btn.BackgroundColor3 = Color3.fromRGB(15, 18, 25)
+            btn.TextColor3 = DarkText
+            if stroke then stroke.Color = NeonBlue stroke.Transparency = 0.7 end
+        end
+    end
+end
+
+local function CreateTab(name)
+    local Btn = Instance.new("TextButton")
+    Btn.Size = UDim2.new(1, 0, 0, 32)
+    Btn.BackgroundColor3 = Color3.fromRGB(15, 18, 25)
+    Btn.Text = "  " .. name
+    Btn.TextColor3 = DarkText
+    Btn.Font = Enum.Font.GothamMedium
+    Btn.TextSize = 13
+    Btn.TextXAlignment = Enum.TextXAlignment.Left
+    Btn.Parent = TabsHolder
+    UICorner(Btn, 6)
+    CreateNeonStroke(Btn, NeonBlue, 1, 0.7)
+
+    local Page = Instance.new("ScrollingFrame")
+    Page.Size = UDim2.new(1, -5, 1, 0)
+    Page.BackgroundTransparency = 1
+    Page.Visible = false
+    Page.ScrollBarThickness = 3
+    Page.ScrollBarImageColor3 = NeonCyan
+    Page.CanvasSize = UDim2.new(0, 0, 0, 0)
+    Page.Parent = PagesContainer
+
+    local List = Instance.new("UIListLayout")
+    List.Padding = UDim.new(0, 6)
+    List.SortOrder = Enum.SortOrder.LayoutOrder
+    List.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    List.Parent = Page
+
+    local Pad = Instance.new("UIPadding")
+    Pad.PaddingTop = UDim.new(0, 4)
+    Pad.Parent = Page
+
+    List:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        Page.CanvasSize = UDim2.new(0, 0, 0, List.AbsoluteContentSize.Y + 10)
+    end)
+
+    Pages[name] = Page
+    TabButtons[name] = Btn
+
+    table.insert(Connections, Btn.MouseButton1Click:Connect(function()
+        SelectTab(name)
+    end))
+
+    return Page
+end
+
+local Controls = {}
+
+function Controls:AddToggle(page, name, default, callback)
+    callback = callback or function() end
+    local state = default or false
+
+    local Frame = Instance.new("Frame")
+    Frame.Size = UDim2.new(0.96, 0, 0, 42)
+    Frame.BackgroundColor3 = Color3.fromRGB(18, 21, 30)
+    Frame.Parent = page
+    UICorner(Frame, 8)
+    local frameStroke = CreateNeonStroke(Frame, state and NeonCyan or Color3.fromRGB(40, 50, 70), 1, 0.4)
+
+    local Label = Instance.new("TextLabel")
+    Label.Size = UDim2.new(0.65, 0, 1, 0)
+    Label.Position = UDim2.new(0, 12, 0, 0)
+    Label.BackgroundTransparency = 1
+    Label.Text = name
+    Label.TextColor3 = TextColor
+    Label.Font = Enum.Font.GothamMedium
+    Label.TextSize = 13
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    Label.Parent = Frame
+
+    local ToggleBtn = Instance.new("TextButton")
+    ToggleBtn.Size = UDim2.new(0, 38, 0, 20)
+    ToggleBtn.Position = UDim2.new(1, -48, 0.5, -10)
+    ToggleBtn.BackgroundColor3 = state and NeonCyan or Color3.fromRGB(30, 35, 50)
+    ToggleBtn.Text = ""
+    ToggleBtn.Parent = Frame
+    UICorner(ToggleBtn, 10)
+
+    local Circle = Instance.new("Frame")
+    Circle.Size = UDim2.new(0, 14, 0, 14)
+    Circle.Position = state and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+    Circle.BackgroundColor3 = state and Color3.fromRGB(10, 10, 15) or Color3.new(1, 1, 1)
+    Circle.Parent = ToggleBtn
+    UICorner(Circle, 10)
+
+    table.insert(Connections, ToggleBtn.MouseButton1Click:Connect(function()
+        state = not state
+        callback(state)
+        
+        TweenService:Create(ToggleBtn, TweenInfo.new(0.15), {BackgroundColor3 = state and NeonCyan or Color3.fromRGB(30, 35, 50)}):Play()
+        TweenService:Create(Circle, TweenInfo.new(0.15), {
+            Position = state and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7),
+            BackgroundColor3 = state and Color3.fromRGB(10, 10, 15) or Color3.new(1, 1, 1)
+        }):Play()
+        TweenService:Create(frameStroke, TweenInfo.new(0.15), {Color = state and NeonCyan or Color3.fromRGB(40, 50, 70)}):Play()
+    end))
+end
+
+function Controls:AddSlider(page, name, min, max, default, callback)
+    callback = callback or function() end
+    local val = default or min
+
+    local Frame = Instance.new("Frame")
+    Frame.Size = UDim2.new(0.96, 0, 0, 50)
+    Frame.BackgroundColor3 = Color3.fromRGB(18, 21, 30)
+    Frame.Parent = page
+    UICorner(Frame, 8)
+    CreateNeonStroke(Frame, Color3.fromRGB(40, 50, 70), 1, 0.4)
+
+    local Label = Instance.new("TextLabel")
+    Label.Text = name
+    Label.TextColor3 = TextColor
+    Label.Font = Enum.Font.GothamMedium
+    Label.TextSize = 13
+    Label.Position = UDim2.new(0, 12, 0, 10)
+    Label.BackgroundTransparency = 1
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    Label.Parent = Frame
+
+    local ValLabel = Instance.new("TextLabel")
+    ValLabel.Text = tostring(val)
+    ValLabel.TextColor3 = NeonCyan
+    ValLabel.Font = Enum.Font.GothamBold
+    ValLabel.TextSize = 13
+    ValLabel.Position = UDim2.new(1, -50, 0, 10)
+    ValLabel.BackgroundTransparency = 1
+    ValLabel.TextXAlignment = Enum.TextXAlignment.Right
+    ValLabel.Parent = Frame
+
+    local SliderBar = Instance.new("TextButton")
+    SliderBar.Size = UDim2.new(0.92, 0, 0, 4)
+    SliderBar.Position = UDim2.new(0.04, 0, 0, 36)
+    SliderBar.BackgroundColor3 = Color3.fromRGB(30, 35, 50)
+    SliderBar.Text = ""
+    SliderBar.Parent = Frame
+    UICorner(SliderBar, 2)
+
+    local Fill = Instance.new("Frame")
+    Fill.Size = UDim2.new((val - min) / (max - min), 0, 1, 0)
+    Fill.BackgroundColor3 = NeonCyan
+    Fill.Parent = SliderBar
+    UICorner(Fill, 2)
+
+    local sliding = false
+    table.insert(Connections, SliderBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            sliding = true
+        end
+    end))
+    table.insert(Connections, UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            sliding = false
+        end
+    end))
+
+    local function update()
+        local relativeX = UserInputService:GetMouseLocation().X - SliderBar.AbsolutePosition.X
+        local pct = math.clamp(relativeX / SliderBar.AbsoluteSize.X, 0, 1)
+        val = math.floor(min + (max - min) * pct)
+        Fill.Size = UDim2.new(pct, 0, 1, 0)
+        ValLabel.Text = tostring(val)
+        callback(val)
+    end
+
+    table.insert(Connections, UserInputService.InputChanged:Connect(function(input)
+        if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            update()
+        end
+    end))
+end
+
+function Controls:AddMusicPlayer(page)
+    local PlayerFrame = Instance.new("Frame")
+    PlayerFrame.Size = UDim2.new(0.96, 0, 0, 70)
+    PlayerFrame.BackgroundColor3 = Color3.fromRGB(18, 21, 30)
+    PlayerFrame.Parent = page
+    UICorner(PlayerFrame, 8)
+    CreateNeonStroke(PlayerFrame, NeonCyan, 1, 0.4)
+
+    local TrackTitle = Instance.new("TextLabel")
+    TrackTitle.Size = UDim2.new(1, -20, 0, 25)
+    TrackTitle.Position = UDim2.new(0, 10, 0, 8)
+    TrackTitle.BackgroundTransparency = 1
+    TrackTitle.Text = "Сейчас играет: " .. MusicData.Playlist[MusicData.CurrentIndex].Name
+    TrackTitle.TextColor3 = NeonCyan
+    TrackTitle.Font = Enum.Font.GothamBold
+    TrackTitle.TextSize = 12
+    TrackTitle.TextTruncate = Enum.TextTruncate.AtEnd
+    TrackTitle.Parent = PlayerFrame
+
+    local PrevBtn = Instance.new("TextButton")
+    PrevBtn.Size = UDim2.new(0.45, 0, 0, 26)
+    PrevBtn.Position = UDim2.new(0.04, 0, 0, 36)
+    PrevBtn.BackgroundColor3 = Color3.fromRGB(25, 35, 50)
+    PrevBtn.Text = "◀ Назад"
+    PrevBtn.TextColor3 = TextColor
+    PrevBtn.Font = Enum.Font.GothamMedium
+    PrevBtn.TextSize = 12
+    PrevBtn.Parent = PlayerFrame
+    UICorner(PrevBtn, 6)
+
+    local NextBtn = Instance.new("TextButton")
+    NextBtn.Size = UDim2.new(0.45, 0, 0, 26)
+    NextBtn.Position = UDim2.new(0.51, 0, 0, 36)
+    NextBtn.BackgroundColor3 = Color3.fromRGB(25, 35, 50)
+    NextBtn.Text = "Вперёд ▶"
+    NextBtn.TextColor3 = TextColor
+    NextBtn.Font = Enum.Font.GothamMedium
+    NextBtn.TextSize = 12
+    NextBtn.Parent = PlayerFrame
+    UICorner(NextBtn, 6)
+
+    local function PlayTrack(index)
+        MusicData.CurrentIndex = index
+        local currentSong = MusicData.Playlist[MusicData.CurrentIndex]
+        
+        BackgroundMusic:Stop()
+        BackgroundMusic.SoundId = "rbxassetid://" .. currentSong.ID
+        TrackTitle.Text = "Загрузка: " .. currentSong.Name
+        
+        task.spawn(function()
+            pcall(function()
+                ContentProvider:PreloadAsync({BackgroundMusic})
+            end)
+            
+            TrackTitle.Text = "Сейчас играет: " .. currentSong.Name
+            if _G.MusicEnabled then
+                BackgroundMusic.TimePosition = 0
+                BackgroundMusic:Play()
+            end
+        end)
+        
+        SaveConfig()
+    end
+
+    table.insert(Connections, PrevBtn.MouseButton1Click:Connect(function()
+        local newIndex = MusicData.CurrentIndex - 1
+        if newIndex < 1 then newIndex = #MusicData.Playlist end
+        PlayTrack(newIndex)
+    end))
+
+    table.insert(Connections, NextBtn.MouseButton1Click:Connect(function()
+        local newIndex = MusicData.CurrentIndex + 1
+        if newIndex > #MusicData.Playlist then newIndex = 1 end
+        PlayTrack(newIndex)
+    end))
+end
+
+-- Вкладки
+local MainPage = CreateTab("Main")
+local TeleportPage = CreateTab("Teleport")
+local PlayerPage = CreateTab("Player")
+local CombatPage = CreateTab("Combat")
+local FunPage = CreateTab("Fun")
+local VisualsPage = CreateTab("Visuals")
+local MusicPage = CreateTab("Music")
+
+SelectTab("Main")
+
+-- Добавление тумблера авто телепорта к пистолету на вкладку Combat
+Controls:AddToggle(CombatPage, "Авто ТП к упавшему Пистолету", false, function(s)
+    _G.AutoTeleportGun = s
+end)
+
+-- Логика телепортации на вкладке Teleport
+local function RefreshPlayerList()
+    for _, child in pairs(TeleportPage:GetChildren()) do
+        if child:IsA("TextButton") and child.Name == "PlayerBtn" then
+            child:Destroy()
+        end
+    end
+
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local Btn = Instance.new("TextButton")
+            Btn.Name = "PlayerBtn"
+            Btn.Size = UDim2.new(0.96, 0, 0, 35)
+            Btn.BackgroundColor3 = Color3.fromRGB(20, 25, 35)
+            Btn.Text = "Телепорт к: " .. player.Name
+            Btn.TextColor3 = TextColor
+            Btn.Font = Enum.Font.GothamMedium
+            Btn.TextSize = 13
+            Btn.Parent = TeleportPage
+            UICorner(Btn, 6)
+            CreateNeonStroke(Btn, NeonBlue, 1, 0.5)
+
+            table.insert(Connections, Btn.MouseButton1Click:Connect(function()
+                if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") and 
+                   player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+                    LocalPlayer.Character.HumanoidRootPart.CFrame = player.Character.HumanoidRootPart.CFrame
+                end
+            end))
+        end
+    end
+end
+
+local RefreshBtn = Instance.new("TextButton")
+RefreshBtn.Size = UDim2.new(0.96, 0, 0, 40)
+RefreshBtn.BackgroundColor3 = Color3.fromRGB(0, 100, 200)
+RefreshBtn.Text = "Обновить список игроков"
+RefreshBtn.TextColor3 = TextColor
+RefreshBtn.Font = Enum.Font.GothamBold
+RefreshBtn.TextSize = 14
+RefreshBtn.Parent = TeleportPage
+UICorner(RefreshBtn, 8)
+
+table.insert(Connections, RefreshBtn.MouseButton1Click:Connect(function()
+    RefreshPlayerList()
+end))
+
+RefreshPlayerList()
+
+-- Player
+Controls:AddToggle(PlayerPage, "Включить Скорость", false, function(s)
+    _G.SpeedEnabled = s
+    if not s then
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum then hum.WalkSpeed = 16 end
+    end
+end)
+
+Controls:AddSlider(PlayerPage, "WalkSpeed (Скорость)", 16, 300, 16, function(v)
+    _G.WalkSpeedValue = v
+end)
+
+Controls:AddToggle(PlayerPage, "Включить Супер Прыжок", false, function(s)
+    _G.JumpEnabled = s
+    if not s then
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            hum.UseJumpPower = true
+            hum.JumpPower = 50
+        end
+    end
+end)
+
+Controls:AddSlider(PlayerPage, "JumpPower (Сила Прыжка)", 50, 500, 50, function(v)
+    _G.JumpPowerValue = v
+end)
+
+Controls:AddToggle(PlayerPage, "Сквозь стены (Noclip)", false, function(s)
+    _G.NoclipEnabled = s
+end)
+
+-- Combat
+Controls:AddToggle(CombatPage, "KILL ALL (Убить всех / Убийца)", false, function(s)
+    _G.KillAllEnabled = s
+end)
+
+Controls:AddToggle(CombatPage, "Aimbot PRO (Обычный аим)", false, function(s)
+    _G.AimbotProEnabled = s
+    if s then _G.AimbotCheatEnabled = false end
+end)
+
+Controls:AddToggle(CombatPage, "Aimbot CHEAT (Навод на убийцу сквозь стены)", false, function(s)
+    _G.AimbotCheatEnabled = s
+    if s then _G.AimbotProEnabled = false end
+end)
+
+Controls:AddSlider(CombatPage, "Плавность Аима", 1, 20, 5, function(v)
+    _G.AimbotSmooth = v
+end)
+
+Controls:AddToggle(CombatPage, "ESP / WH (Роли MM2)", false, function(s)
+    _G.ESPEnabled = s
+    if not s then
+        for _, player in pairs(Players:GetPlayers()) do
+            if player.Character and player.Character:FindFirstChild("HasHub_ESP") then
+                player.Character.HasHub_ESP:Destroy()
+            end
+        end
+    end
+end)
+
+-- Fun
+Controls:AddToggle(FunPage, "SpinBot", false, function(s) _G.SpinBotEnabled = s end)
+Controls:AddSlider(FunPage, "Spin Speed", 1, 100, 10, function(v) _G.SpinSpeed = v end)
+
+-- Visuals
+Controls:AddToggle(VisualsPage, "Глитч небо", false, function(s) _G.GlitchSkyEnabled = s end)
+Controls:AddToggle(VisualsPage, "Фиолетовое небо", false, function(s) _G.PurpleSkyEnabled = s end)
+Controls:AddToggle(VisualsPage, "Чёрное небо", false, function(s) _G.BlackSkyEnabled = s end)
+Controls:AddToggle(VisualsPage, "Fullbright", false, function(s)
+    _G.FullbrightEnabled = s
+    if not s then
+        Lighting.Brightness = originalBrightness
+        Lighting.ClockTime = originalTime
+        Lighting.OutdoorAmbient = originalOutdoor
+    end
+end)
+
+-- Music
+Controls:AddToggle(MusicPage, "Play Music", false, function(s)
+    _G.MusicEnabled = s
+    if s then
+        BackgroundMusic.SoundId = "rbxassetid://" .. MusicData.Playlist[MusicData.CurrentIndex].ID
+        BackgroundMusic.TimePosition = 0
+        BackgroundMusic:Play()
+    else
+        BackgroundMusic:Stop()
+    end
+end)
+
+Controls:AddMusicPlayer(MusicPage)
+
+-- Идеальное распознавание ролей для MM2
+local function GetPlayerRoleColor(player)
+    if not player or not player.Character then return Color3.fromRGB(0, 255, 0) end
+
+    local character = player.Character
+    local backpack = player:FindFirstChild("Backpack")
+
+    local function hasTool(container, namePattern)
+        if not container then return false end
+        for _, item in pairs(container:GetChildren()) do
+            if item:IsA("Tool") then
+                local n = item.Name:lower()
+                if n:find(namePattern) then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local isMurderer = hasTool(character, "knife") or hasTool(character, "dagger") or hasTool(character, "murder") or 
+                       hasTool(backpack, "knife") or hasTool(backpack, "dagger") or hasTool(backpack, "murder")
+
+    local isSheriff = hasTool(character, "gun") or hasTool(character, "revolver") or hasTool(character, "sheriff") or 
+                      hasTool(backpack, "gun") or hasTool(backpack, "revolver") or hasTool(backpack, "sheriff")
+
+    if isMurderer then
+        return Color3.fromRGB(255, 0, 0)
+    elseif isSheriff then
+        return Color3.fromRGB(0, 0, 255)
+    end
+
+    if player.Team then
+        local teamName = player.Team.Name:lower()
+        if teamName:find("murder") or teamName:find("killer") or teamName:find("traitor") then
+            return Color3.fromRGB(255, 0, 0)
+        elseif teamName:find("sheriff") or teamName:find("police") or teamName:find("hero") then
+            return Color3.fromRGB(0, 0, 255)
+        end
+    end
+
+    return Color3.fromRGB(0, 255, 0)
+end
+
+local function IsMurderer(player)
+    if not player or not player.Character then return false end
+    local character = player.Character
+    local backpack = player:FindFirstChild("Backpack")
+
+    local function hasTool(container, namePattern)
+        if not container then return false end
+        for _, item in pairs(container:GetChildren()) do
+            if item:IsA("Tool") then
+                if item.Name:lower():find(namePattern) then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    return hasTool(character, "knife") or hasTool(character, "dagger") or hasTool(character, "murder") or 
+           hasTool(backpack, "knife") or hasTool(backpack, "dagger") or hasTool(backpack, "murder")
+end
+
+-- Поиск упавшего пистолета на карте (в MM2 выпавший пистолет обычно является Tool вне персонажей или лежит в workspace)
+local function FindDroppedGun()
+    -- Проверяем Workspace на наличие дропнутого оружия
+    for _, obj in pairs(workspace:GetChildren()) do
+        if obj:IsA("Tool") then
+            local n = obj.Name:lower()
+            if n:find("gun") or n:find("revolver") or n:find("sheriff") then
+                if obj:FindFirstChild("Handle") then
+                    return obj.Handle
+                end
+            end
+        end
+    end
+    
+    -- Дополнительно проверяем контейнеры сброшенных предметов, если они есть на карте
+    for _, item in pairs(workspace:GetDescendants()) do
+        if item:IsA("Tool") and not item.Parent:IsA("Model") and not item.Parent:IsA("Backpack") then
+            local n = item.Name:lower()
+            if n:find("gun") or n:find("revolver") or n:find("sheriff") then
+                if item:FindFirstChild("Handle") then
+                    return item.Handle
+                end
+            end
+        end
+    end
+    
+    return nil
+end
+
+local function GetClosestTarget(wallhack, targetMurdererOnly)
+    local target = nil
+    local shortestDistance = math.huge
+    local myChar = LocalPlayer.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+
+    if not myRoot then return nil end
+
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            local enemyHum = player.Character:FindFirstChildOfClass("Humanoid")
+            local enemyRoot = player.Character:FindFirstChild("HumanoidRootPart")
+            
+            if enemyHum and enemyHum.Health > 0 and enemyRoot then
+                if targetMurdererOnly and not IsMurderer(player) then
+                    continue
+                end
+
+                local isVisible = true
+                if not wallhack then
+                    local rayParams = RaycastParams.new()
+                    rayParams.FilterDescendantsInstances = {myChar, player.Character}
+                    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+                    local rayResult = workspace:Raycast(Camera.CFrame.Position, (enemyRoot.Position - Camera.CFrame.Position), rayParams)
+                    if rayResult then
+                        isVisible = false
+                    end
+                end
+
+                if isVisible then
+                    local dist = (myRoot.Position - enemyRoot.Position).Magnitude
+                    if dist < shortestDistance then
+                        shortestDistance = dist
+                        target = enemyRoot
+                    end
+                end
+            end
+        end
+    end
+    return target
+end
+
+-- Noclip & ESP Loop
+table.insert(Connections, RunService.Stepped:Connect(function()
+    if _G.NoclipEnabled and LocalPlayer.Character then
+        for _, part in ipairs(LocalPlayer.Character:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = false
+            end
+        end
+    end
+
+    if _G.ESPEnabled then
+        for _, p in pairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer and p.Character then
+                local highlight = p.Character:FindFirstChild("HasHub_ESP")
+                if not highlight then
+                    highlight = Instance.new("Highlight")
+                    highlight.Name = "HasHub_ESP"
+                    highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+                    highlight.OutlineTransparency = 0
+                    highlight.FillTransparency = 0.4
+                    highlight.Parent = p.Character
+                end
+                highlight.FillColor = GetPlayerRoleColor(p)
+            end
+        end
+    end
+end))
+
+-- Функция автоубийства
+task.spawn(function()
+    while true do
+        task.wait(0.2)
+        if _G.KillAllEnabled and LocalPlayer.Character then
+            local myChar = LocalPlayer.Character
+            local myRoot = myChar:FindFirstChild("HumanoidRootPart")
+            local backpack = LocalPlayer:FindFirstChild("Backpack")
+            local knife = myChar:FindFirstChild("Knife") or (backpack and backpack:FindFirstChild("Knife"))
+
+            if myRoot and knife then
+                for _, player in pairs(Players:GetPlayers()) do
+                    if player ~= LocalPlayer and player.Character then
+                        local enemyHum = player.Character:FindFirstChildOfClass("Humanoid")
+                        local enemyRoot = player.Character:FindFirstChild("HumanoidRootPart")
+
+                        if enemyHum and enemyHum.Health > 0 and enemyRoot then
+                            myRoot.CFrame = enemyRoot.CFrame * CFrame.new(0, 0, 2)
+                            task.wait(0.05)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- Авто ТП к пистолету
+task.spawn(function()
+    while true do
+        task.wait(0.3)
+        if _G.AutoTeleportGun and LocalPlayer.Character then
+            local myRoot = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if myRoot then
+                local gunPart = FindDroppedGun()
+                if gunPart then
+                    myRoot.CFrame = gunPart.CFrame + Vector3.new(0, 2, 0)
+                end
+            end
+        end
+    end
+end)
+
+-- Render Loop
+table.insert(Connections, RunService.RenderStepped:Connect(function()
+    local char = LocalPlayer.Character
+    if not char then return end
+
+    local root = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+
+    if _G.AimbotProEnabled then
+        local target = GetClosestTarget(false, false)
+        if target then
+            local currentCFrame = Camera.CFrame
+            local targetCFrame = CFrame.new(currentCFrame.Position, target.Position)
+            Camera.CFrame = currentCFrame:Lerp(targetCFrame, 1 / math.clamp(_G.AimbotSmooth, 1, 20))
+        end
+    end
+
+    if _G.AimbotCheatEnabled then
+        local target = GetClosestTarget(true, true)
+        if target then
+            local currentCFrame = Camera.CFrame
+            local targetCFrame = CFrame.new(currentCFrame.Position, target.Position)
+            Camera.CFrame = currentCFrame:Lerp(targetCFrame, 1 / math.clamp(_G.AimbotSmooth, 1, 20))
+        end
+    end
+
+    if _G.SpeedEnabled and hum then
+        hum.WalkSpeed = _G.WalkSpeedValue or 16
+    end
+
+    if _G.JumpEnabled and hum then
+        hum.UseJumpPower = true
+        hum.JumpPower = _G.JumpPowerValue or 50
+    end
+
+    if _G.SpinBotEnabled and root then
+        root.CFrame = root.CFrame * CFrame.Angles(0, math.rad(_G.SpinSpeed or 10), 0)
+    end
+
+    if _G.GlitchSkyEnabled then
+        Lighting.ClockTime = math.random(0, 24)
+        Lighting.Ambient = Color3.fromRGB(math.random(0, 255), math.random(0, 255), math.random(0, 255))
+    elseif _G.PurpleSkyEnabled then
+        Lighting.OutdoorAmbient = Color3.fromRGB(150, 0, 150)
+    elseif _G.BlackSkyEnabled then
+        Lighting.OutdoorAmbient = Color3.fromRGB(5, 5, 5)
+        Lighting.ClockTime = 0
+    elseif _G.FullbrightEnabled then
+        Lighting.Brightness = 3
+        Lighting.ClockTime = 12
+        Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+    else
+        Lighting.OutdoorAmbient = originalOutdoor
+        Lighting.Ambient = originalAmbient
+        Lighting.ClockTime = originalTime
+    end
+end))
